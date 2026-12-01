@@ -78,3 +78,14 @@ test("SmartRecruiters records a listing timeout separately from transport failur
   assert.equal(result.errorCode, "SMARTRECRUITERS_TIMEOUT");
   assert.equal(result.requestCount, 1);
 });
+
+test("IKEA country pages include listings with city and region only", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.match(new URL(url).pathname, /22908\/2921044\/2/);
+    return new Response(listing("123", "Fachkraft für Lagerlogistik", "Kamen, Nordrhein-Westfalen")
+      + listing("456", "Warehouse Planner", "Paris, France")
+      + listing("789", "Sales Associate", "Berlin, Berlin"));
+  });
+  const result = await new IkeaProvider().search({country:"Germany",query:"Operations Planner",limit:10,correlationId:"test"});
+  assert.deepEqual(result.jobs.map(({externalId,country}) => [externalId,country]), [["123","Germany"]]);
+});

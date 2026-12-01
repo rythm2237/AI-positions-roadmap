@@ -5,7 +5,7 @@ import type { CanonicalJobCandidate, JobProvider, ProviderSearchInput, ProviderS
 
 const origin = "https://jobs.ikea.com";
 const logisticsPath = "/en/category/logistics-and-supply-chain-jobs/22908/59688/1/";
-const locationPaths: Record<string, string> = { germany: "/en/location/jobs/22908/2921044/2/", hungary: "/en/location/jobs/22908/719819/2/" };
+const locationPaths: Record<string, string> = { germany: "/en/location/jobs/22908/2921044/2/", ireland: "/en/location/jobs/22908/2963597/2/", hungary: "/en/location/jobs/22908/719819/2/" };
 const countries = new Set(["austria", "belgium", "czechia", "denmark", "finland", "france", "germany", "hungary", "ireland", "italy", "netherlands", "norway", "poland", "portugal", "romania", "spain", "sweden", "switzerland", "united kingdom"]);
 const entities: Record<string, string> = { amp: "&", quot: '"', apos: "'", nbsp: " ", lt: "<", gt: ">" };
 const decode = (value: string) => value.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (match, entity: string) => {
@@ -62,14 +62,19 @@ export class IkeaProvider implements JobProvider {
 
   async search(input: ProviderSearchInput): Promise<ProviderSearchOutcome> {
     const started = Date.now();
-    const path = locationPaths[canonicalCountry(input.country)] ?? logisticsPath;
+    const targetCountry = canonicalCountry(input.country);
+    const countryPath = locationPaths[targetCountry];
+    const path = countryPath ?? logisticsPath;
     const cached = this.listings.get(path);
     const pending = cached ?? this.loadListings(path);
     this.listings.set(path, pending);
     const listing = await pending;
     const candidates = listing.rows.flatMap((item) => {
-      const country = item.location.split(",").at(-1)?.trim() ?? "";
-      if (canonicalCountry(country) !== canonicalCountry(input.country)) return [];
+      const locationSuffix = item.location.split(",").at(-1)?.trim() ?? "";
+      const listedCountry = canonicalCountry(locationSuffix);
+      if (countries.has(listedCountry) ? listedCountry !== targetCountry : !countryPath) return [];
+      // IKEA country pages may list only the city and region on each card.
+      const country = countries.has(listedCountry) ? locationSuffix : input.country;
       const employmentTypes = /full time/i.test(item.employment) ? ["full_time"] : /part time/i.test(item.employment) ? ["part_time"] : [];
       const candidate: CanonicalJobCandidate = {
         externalId: item.id, source: this.name, sourceQuery: input.query, company: "IKEA", title: item.title,
@@ -84,8 +89,8 @@ export class IkeaProvider implements JobProvider {
       candidate.canonicalKey = canonicalJobKey(candidate);
       return [candidate];
     });
-    const operationsQuery = /fulfil|warehouse|replenish|logistic|supply chain|flow plan/i.test(input.query);
-    const operationsTitle = /fulfil|warehouse|replenish|logisti|supply chain|flow plan|automation|automati|lager|raktar|aruosszekeszit|anyagmozgat/i;
+    const operationsQuery = /fulfil|warehouse|replenish|logistic|supply chain|flow plan|operations? plan|material plan|inventory plan/i.test(input.query);
+    const operationsTitle = /fulfil|warehouse|replenish|logisti|supply chain|flow plan|material plan|inventory plan|lager|raktar|aruosszekeszit|anyagmozgat/i;
     const relevance = (job: CanonicalJobCandidate) => employerTitleRelevance(job.title, input.query)
       + (operationsQuery && operationsTitle.test(job.normalizedTitle) ? 1 : 0);
     const jobs = candidates.map(job => ({ job, score: relevance(job) }))

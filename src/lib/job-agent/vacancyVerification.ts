@@ -317,6 +317,32 @@ export async function verifyVacancy(job: CanonicalJobCandidate): Promise<Vacancy
       return { status: "failed", job, provenance: { method: "source_page", httpStatus: response.status, sourceUrl: finalUrl, verifiedAt: new Date().toISOString(), reason: "Page does not represent one canonical vacancy." }, errorCode: "NOT_CANONICAL_VACANCY" };
     }
 
+    const employerUrl = new URL(finalUrl);
+    if (job.source === "Direct:Interroll" && employerUrl.hostname === "www.interroll.com"
+      && /^\/(?:careers\/jobs|de\/karriere\/stellenangebote)\/job-detail\/[^/]+\/?$/.test(employerUrl.pathname)) {
+      const header = body.match(/<div\b[^>]*class="news-detail-header"[^>]*>([\s\S]*?)<div\b[^>]*class="news-detail-content"/i)?.[1];
+      const details = body.match(/<div\b[^>]*class="news-detail-content"[^>]*>([\s\S]*?)<div\b[^>]*class="tx-jobs__footer"/i)?.[1];
+      const title = header?.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+      const location = header?.match(/<h6\b[^>]*>([\s\S]*?)<\/h6>/i)?.[1];
+      const description = details ? textFromHtml(details) : "";
+      const applicationLink = /<a\s+href="https:\/\/short\.sg\/a\/\d+"[^>]*>[^<]*(?:bewerben|apply)[^<]*<\/a>/i.test(details ?? "");
+      if (title && description.length >= 300 && applicationLink) {
+        const verifiedTitle = textFromHtml(title);
+        const verifiedLocation = location ? textFromHtml(location) : null;
+        const country = verifiedLocation?.split(",").at(-1)?.trim();
+        if (meaningfulConflict(job.title, verifiedTitle) || (country && countryMetadataConflicts(job.country, country))) {
+          return { status: "failed", job, provenance: { method: "interroll_vacancy_detail", sourceUrl: finalUrl }, errorCode: "CANONICAL_METADATA_CONFLICT" };
+        }
+        return {
+          status: "verified",
+          job: { ...job, title: verifiedTitle, location: verifiedLocation ?? job.location, sourceUrl: finalUrl,
+            description, descriptionComplete: true, expiresAt: looksClosed ? new Date().toISOString() : job.expiresAt },
+          provenance: { method: "interroll_vacancy_detail", sourceUrl: finalUrl, verifiedAt: new Date().toISOString(),
+            fields: ["title", "company", "location", "description", "application_status"] },
+        };
+      }
+    }
+
     const identity = contentType.includes("html") ? extractSourcePageIdentity(body, finalUrl) : { title: null, company: null, location: null };
     const title = identity.title ?? job.title;
     const company = identity.company ?? job.company;
