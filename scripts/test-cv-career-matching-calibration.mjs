@@ -82,7 +82,7 @@ OPERATIONS ANALYTICS AND AI AUTOMATION PROFESSIONAL
 SUMMARY
 Operations professional transitioning into AI Automation through deployed independent products.
 EXPERIENCE
-Independent AI Product Builder | Independent | 2025 - Present
+Independent AI Product Builder | Independent | ${monthYearMonthsAgo(8)} - Present
 Built AI-agent workflows connected to business processes, designed product architecture and AI integration, implemented APIs and human approval controls, and deployed two production AI products.
 Operations Planning Analyst | Retail Company | 2020 - 2025
 Built Power BI dashboards, analyzed operational KPIs, produced forecasts and decision-support reporting, and improved planning processes across 6 operational areas.
