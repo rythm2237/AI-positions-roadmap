@@ -14,7 +14,7 @@ const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9+#]+/g
 
 export function operationalPlanningVariants(titles: string[]) {
   return titles.some(title => /^(?:operations?|flow) planner$/i.test(title.trim()))
-    ? ["Replenishment Automation Specialist", "Supply Chain Planner", "Supply Planner", "Supply Demand Planner"] : [];
+    ? ["Replenishment Automation Specialist", "Supply Chain Planner", "Supply Planner", "Supply Demand Planner", "Inventory Planner", "Inventory Specialist", "Materials Planner", "Warehouse Planner"] : [];
 }
 
 export function planSearchQueries(intent: NormalizedJobSearchIntent, limit = 8): SearchQuery[] {
@@ -57,13 +57,15 @@ export function planSearchQueries(intent: NormalizedJobSearchIntent, limit = 8):
 
 
 // Generic job-title words alone are weak evidence that a board result matches the query.
-const genericTitleWords = new Set(["junior", "senior", "associate", "specialist", "consultant", "manager", "engineer", "analyst", "and", "the"]);
+const genericTitleWords = new Set(["business", "solutions", "system", "systems", "operations", "operation", "plan", "planning", "planner", "chain", "junior", "senior", "associate", "specialist", "consultant", "manager", "engineer", "analyst", "and", "the"]);
 export function employerTitleRelevance(title: string, query: string) {
   const words = (value: string) => normalize(value.normalize("NFD").replace(/\p{M}/gu, "")).split(" ");
   const titleWords = new Set(words(title));
   const queryWords = words(query).filter(word => word.length >= 2);
   const specific = queryWords.filter(word => !genericTitleWords.has(word));
   const matchingWords = (specific.length ? specific : queryWords).filter(word => titleWords.has(word)).length;
+  const planningQuery = /\b(?:operations?|flow|supply(?: chain)?|inventory|materials?|warehouse) (?:planner|planning)\b/i;
+  const planningTitle = /\b(?:(?:replenishment|inventory|stock|materials?) (?:specialist|controller|coordinator|planner|analyst)|(?:warehouse|production|supply(?: chain)?|operations?|flow) planner|materialdisponent|bestandsplaner)\b/i;
   const localLogistics = /\b(?:logistik|logistics|logistique)\b/i;
-  return matchingWords || (localLogistics.test(query) && /\b(?:material flow|warehouse|replenishment|lagerlogistik|supply chain)\b/i.test(title) ? 1 : 0);
+  return matchingWords || (planningQuery.test(query) && planningTitle.test(title) ? 1 : 0) || (localLogistics.test(query) && /\b(?:material flow|warehouse|replenishment|lagerlogistik|supply chain)\b/i.test(title) ? 1 : 0);
 }
