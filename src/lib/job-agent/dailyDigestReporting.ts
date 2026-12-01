@@ -138,25 +138,28 @@ export async function sendDueDailyJobDigests(now = new Date(), test?: { userId: 
     const previous = await serviceFetch<ReportRow[]>(`job_agent_reports?agent_id=eq.${agent.id}&report_type=eq.daily&delivery_channel=eq.email&status=eq.sent&sent_at=not.is.null&select=id,status,sent_at&order=sent_at.desc&limit=1`);
     const since = previous[0]?.sent_at ?? new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString();
     const recent = await serviceFetch<DailyDigestJob[]>(`job_opportunities?user_id=eq.${agent.user_id}&agent_id=eq.${agent.id}&discovered_at=gt.${encodeURIComponent(since)}&discovered_at=lte.${encodeURIComponent(now.toISOString())}&select=${jobSelect}&order=discovered_at.desc&limit=1000`);
-    const latestRuns = await serviceFetch<Array<{
+    const runs = await serviceFetch<Array<{
       provider_records: number | null;
       deduplicated_count: number | null;
       unverified_count: number | null;
       blocked_count: number | null;
       provider_summary: {attemptsByStatus?: Record<string,number>; searchFunnel?: { verifiedActive?: number; verificationPending?: number; verifiedEligibilityCounts?: { blocked: number; eligible: number; unverified: number }; eligibleBelowThreshold?: number; queueActive?: boolean; deferredByProcessingLimit?: number }} | null;
-    }>>(`job_search_runs?agent_id=eq.${agent.id}&started_at=gt.${encodeURIComponent(since)}&started_at=lte.${encodeURIComponent(now.toISOString())}&status=in.(completed,partial)&select=provider_records,deduplicated_count,unverified_count,blocked_count,provider_summary&order=started_at.desc&limit=1`);
-    const latestRun = latestRuns[0] ?? null;
+    }>>(`job_search_runs?agent_id=eq.${agent.id}&completed_at=gt.${encodeURIComponent(since)}&completed_at=lte.${encodeURIComponent(now.toISOString())}&status=in.(completed,partial)&select=provider_records,deduplicated_count,unverified_count,blocked_count,provider_summary&order=completed_at.desc,id.asc&limit=1000`);
+    const latestRun = runs[0];
+    const funnel = latestRun?.provider_summary?.searchFunnel;
     const searchStats = latestRun ? {
-      received: latestRun.provider_records ?? 0,
-      reviewed: latestRun.deduplicated_count ?? 0,
+      runCount: runs.length,
+      received: runs.reduce((total, run) => total + (run.provider_records ?? 0), 0),
+      reviewed: runs.reduce((total, run) => total + (run.deduplicated_count ?? 0), 0),
       pending: latestRun.unverified_count ?? 0,
       blocked: latestRun.blocked_count ?? 0,
-      providerErrors: ["provider_error", "rate_limit", "auth_failure", "invalid_query"].reduce((total, status) => total + (latestRun.provider_summary?.attemptsByStatus?.[status] ?? 0), 0),
-      deferred: latestRun.provider_summary?.searchFunnel?.queueActive ? latestRun.provider_summary.searchFunnel.deferredByProcessingLimit : undefined,
-      verifiedActive: latestRun.provider_summary?.searchFunnel?.verifiedActive,
-      verificationPending: latestRun.provider_summary?.searchFunnel?.verificationPending,
-      verifiedEligibility: latestRun.provider_summary?.searchFunnel?.verifiedEligibilityCounts,
-      eligibleBelowThreshold: latestRun.provider_summary?.searchFunnel?.eligibleBelowThreshold,
+      providerErrors: runs.reduce((total, run) => total + ["provider_error", "rate_limit", "auth_failure", "invalid_query"]
+        .reduce((subtotal, status) => subtotal + (run.provider_summary?.attemptsByStatus?.[status] ?? 0), 0), 0),
+      deferred: funnel?.queueActive ? funnel.deferredByProcessingLimit : undefined,
+      verifiedActive: funnel?.verifiedActive,
+      verificationPending: funnel?.verificationPending,
+      verifiedEligibility: funnel?.verifiedEligibilityCounts,
+      eligibleBelowThreshold: funnel?.eligibleBelowThreshold,
     } : null;
     const reviewWindowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const [reviewPool, reviewHistory, directPendingPool] = await Promise.all([
