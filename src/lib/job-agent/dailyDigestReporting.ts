@@ -173,7 +173,8 @@ export async function sendDueDailyJobDigests(now = new Date(), test?: { userId: 
     const previouslyReviewedIds = new Set(reviewHistory.flatMap((report) => report.summary?.reviewJobIds ?? []));
     const reviewJobs = reviewPool
       .filter((job) => verifiedReviewCandidate(job, agent, now))
-      .filter((job) => !previouslyReviewedIds.has(job.id) && !previouslyRecommendedIds.has(job.id) && !recommendedIds.has(job.id))
+      .filter((job) => !previouslyRecommendedIds.has(job.id) && !recommendedIds.has(job.id))
+      .filter((job) => test || !previouslyReviewedIds.has(job.id))
       .sort((a, b) => (b.fit_score ?? -1) - (a.fit_score ?? -1) || Date.parse(b.discovered_at) - Date.parse(a.discovered_at))
       .filter((job, index, rows) => rows.findIndex((other) =>
         other.company.trim().toLowerCase() === job.company.trim().toLowerCase() &&

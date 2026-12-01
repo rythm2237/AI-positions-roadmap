@@ -145,3 +145,10 @@ test('Generic and unsafe listing URLs fall back to the authenticated job details
  assert.match(run.sent[0].html,/href="https:\/\/www.airolepath.com\/job-agent\/jobs\/job-1"/);
  assert.doesNotMatch(run.sent[0].html,/searchresults|javascript:|Open job listing/);
 });
+
+test('Test digest can demonstrate a recently verified listing included in an earlier daily email', async () => {
+ const review = {...good,id:'review-prev',status:'discovered',fit_score:53,recommendation:'review',decision_classification:'worth_reviewing'};
+ const run = await simulate([review], ['review-prev'], [], {userId:'user-1',email:'confirmed@example.test'});
+ assert.deepEqual(run.ledger[0].summary.reviewJobIds, ['review-prev']);
+ assert.match(run.sent[0].html, /past seven days/);
+});
