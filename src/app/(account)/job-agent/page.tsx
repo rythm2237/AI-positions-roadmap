@@ -8,6 +8,7 @@ import { JobAgentDashboardView } from "@/components/job-agent/JobAgentDashboardV
 import { JobAgentSettingsForm } from "@/components/job-agent/JobAgentSettingsForm";
 import { JobAgentSearchButton } from "@/components/job-agent/JobAgentSearchButton";
 import { ResumeUploader } from "@/components/identity/ResumeUploader";
+import { sendJobAgentTestReport } from "./reportActions";
 import { saveJobAgent, setJobAgentStatus } from "./actions";
 import { countProviderIssues, groupCurrentJobResults } from "@/lib/job-agent/resultGroups";
 
@@ -56,7 +57,7 @@ function IdentityPanel({ profile, latestResume, userId, linkedinUrl }: IdentityP
 export default async function JobAgentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ career?: string; saved?: string; error?: string; status?: string; searched?: string; eligible?: string; unverified?: string; blocked?: string; expired?: string; provider_errors?: string; outcome?: string; correlation?: string }>;
+  searchParams: Promise<{ career?: string; saved?: string; error?: string; status?: string; searched?: string; eligible?: string; unverified?: string; blocked?: string; expired?: string; provider_errors?: string; outcome?: string; correlation?: string; testReport?: string }>;
 }) {
   const user = await requireUser("/job-agent");
   const workspace = await getJobAgentWorkspace(user);
@@ -93,6 +94,13 @@ export default async function JobAgentPage({
     {query.saved ? <p role="status" className="mt-5 rounded-xl border border-emerald-300/15 bg-emerald-400/[.06] px-4 py-3 text-sm text-emerald-200">Settings saved. This search used the confirmed configuration above.</p> : null}
 
     <div className="mt-4"><Link href="/job-agent/diagnostics" className="inline-flex min-h-10 items-center rounded-xl border border-violet-300/20 px-4 py-2 text-sm font-semibold text-violet-200 hover:bg-violet-400/10">Search Diagnostics → See source failures and filter counts</Link></div>
+
+    {workspace.latestSearch && agent?.status === "active" ? <form action={sendJobAgentTestReport} className="mt-3">
+      <button className="btn-secondary min-h-10">Email me a test digest</button>
+    </form> : null}
+    {query.testReport === "sent" && <p role="status" className="mt-3 text-sm text-emerald-200">Test digest sent to your account email.</p>}
+    {query.testReport === "already-sent" && <p role="status" className="mt-3 text-sm text-slate-300">A test digest has already been sent today.</p>}
+    {query.testReport === "failed" && <p role="alert" className="mt-3 text-sm text-rose-200">The test digest could not be sent. Check that your account email is confirmed.</p>}
 
     {workspace.latestSearch ? <section className="mt-5 rounded-2xl border border-white/[.07] bg-white/[.02] p-4" aria-labelledby="search-summary-title">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div><p id="search-summary-title" className="text-sm font-semibold text-white">{workspace.latestSearch.status === "partial" ? "Search complete · some sources need attention" : groupedResults.active.length === 0 ? "Search complete · no matching jobs" : "Search complete"}</p><p className="mt-1 text-xs text-slate-500">Expired vacancies are removed before ranking and are not included below.</p></div><code className="text-[11px] text-slate-600">Run {String(workspace.latestSearch.correlation_id).slice(0, 8)}</code></div>
