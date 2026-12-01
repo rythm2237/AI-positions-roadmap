@@ -19,6 +19,7 @@ export type DailyDigestJob = {
   salary_currency: string | null;
   job_url: string;
   discovered_at: string;
+  verified_at?: string | null;
   verification_status?: string; eligibility_version?: string; decision_classification?: string | null;
   freshness_status?: string; seniority?: string | null; snoozed_until?: string | null;
   strengths?: string[]; gaps?: string[];
@@ -83,7 +84,7 @@ export function renderDailyJobDigestEmail(input: {
   savedJobs: DailyDigestJob[];
   site: string;
   periodLabel: string;
-  searchStats?: {received: number; reviewed: number; pending: number; blocked: number; providerErrors: number; verifiedActive?: number; verificationPending?: number; deferred?: number} | null;
+  searchStats?: {received: number; reviewed: number; pending: number; blocked: number; providerErrors: number; verifiedActive?: number; verificationPending?: number; deferred?: number; verifiedEligibility?: { blocked: number; eligible: number; unverified: number }; eligibleBelowThreshold?: number} | null;
 }) {
   const strong = input.jobs.filter((job) => job.decision_classification === "strong_match").length;
   const verifiedInDigest = input.jobs.length + (input.reviewJobs?.length ?? 0);
@@ -113,7 +114,7 @@ export function renderDailyJobDigestEmail(input: {
         <td width="25%" style="padding:3px"><div style="background:#f8fafc;border:1px solid #e5e7eb;border-radius:14px;padding:12px;text-align:center"><strong style="display:block;font-size:21px">${strong}</strong><span style="font-size:11px;color:#64748b">High match</span></div></td>
       </tr></table>
     </div>
-    ${input.searchStats ? `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:14px 18px;margin-top:12px;font-size:12px;line-height:19px;color:#475569"><strong>Search transparency:</strong> ${input.searchStats.received} provider records received · ${input.searchStats.reviewed} evaluated${input.searchStats.deferred == null ? "" : ` · ${input.searchStats.deferred} waiting for evaluation`} · ${input.searchStats.pending} need review · ${input.searchStats.blocked} blocked · ${input.searchStats.providerErrors} provider errors. <a href="${esc(input.site)}/job-agent/diagnostics" style="color:#315efb">View diagnostics</a></div>` : "" }
+    ${input.searchStats ? `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:14px 18px;margin-top:12px;font-size:12px;line-height:19px;color:#475569"><strong>Search transparency:</strong> ${input.searchStats.received} provider records received · ${input.searchStats.reviewed} evaluated${input.searchStats.deferred == null ? "" : ` · ${input.searchStats.deferred} waiting for evaluation`} · ${input.searchStats.pending} need review · ${input.searchStats.blocked} blocked · ${input.searchStats.providerErrors} provider errors. ${input.searchStats.verifiedEligibility ? `Among verified jobs, ${input.searchStats.verifiedEligibility.blocked} failed a requirement, ${input.searchStats.verifiedEligibility.unverified} had eligibility details to confirm, and ${input.searchStats.verifiedEligibility.eligible} met the requirements${input.searchStats.eligibleBelowThreshold == null ? "" : ` (${input.searchStats.eligibleBelowThreshold} below the match threshold)`}.` : ""} <a href="${esc(input.site)}/job-agent/diagnostics" style="color:#315efb">View diagnostics</a></div>` : "" }
     ${input.savedJobs.length ? `<div style="margin-top:14px"><div style="font-size:15px;font-weight:800;color:#111827;padding:0 4px 9px">Saved Jobs</div>${saved}</div>` : ""}
     <div style="margin-top:14px"><div style="font-size:15px;font-weight:800;color:#111827;padding:0 4px 9px">Recommended opportunities · ${esc(input.periodLabel)}</div>${jobs || `<div style="background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:20px;color:#64748b;font-size:13px">No new opportunities cleared all recommendation checks. ${input.searchStats?.providerErrors ? "Some discovery sources failed. " : ""}${unverified ? `${unverified} candidate(s) need eligibility or verification review.` : ""}</div>`}</div>
     ${reviews ? `<div style="margin-top:14px"><div style="font-size:15px;font-weight:800;color:#111827;padding:0 4px 9px">Verified opportunities worth reviewing <span style="font-size:12px;font-weight:400;color:#64748b">· Eligibility needs review or fit is below your recommendation threshold</span></div>${reviews}</div>` : ""}

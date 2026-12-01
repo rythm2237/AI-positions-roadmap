@@ -7,7 +7,7 @@ const {sendDueDailyJobDigests,verifyJobEmailActionToken}=await import(`data:text
 process.env.SUPABASE_URL='https://database.test';process.env.SUPABASE_SECRET_KEY='test-not-a-real-key';process.env.RESEND_API_KEY='test-not-a-real-key';process.env.JOB_ACTION_SECRET='synthetic-key-only-for-tests';
 const good={id:'job-1',user_id:'user-1',role:'Junior Automation Specialist',company:'Example',location:'Berlin',country:'Germany',fit_score:84,status:'recommended',recommendation:'prepare',eligibility_status:'eligible',verification_status:'verified',eligibility_version:'career-gate-v1',decision_classification:'good_match',decision_status:'pending',job_url:'https://employer.test/jobs/1',discovered_at:'2026-10-14T10:00:00Z',fit_explanation:{career:{track:'AI automation',seniority:'junior',requiredYears:0,transition:true}},strengths:['Power Platform project evidence'],gaps:[]};
 const agent={id:'agent-1',user_id:'user-1',status:'active',report_frequency:'daily',notification_channels:['email'],timezone:'Europe/Budapest',strong_match_threshold:95,minimum_match_score:68,include_stretch:false};
-async function simulate(jobs, reviewJobIds=[]) {
+async function simulate(jobs, reviewJobIds=[], recommendedJobIds=[]) {
  const sent=[],ledger=[];const realFetch=globalThis.fetch;
  globalThis.fetch=async (url,init={})=>{
   url=String(url);
@@ -16,10 +16,16 @@ async function simulate(jobs, reviewJobIds=[]) {
   const path=url.split('/rest/v1/')[1];
   if(path.startsWith('job_agents?'))return Response.json([agent]);
   if(path.startsWith('profiles?'))return Response.json([{id:'user-1',email:'synthetic@example.test',name:'Test'}]);
-  if(path.startsWith('job_opportunities?'))return Response.json(jobs);
+  if(path.startsWith('job_opportunities?')){
+   const params = new URLSearchParams(path.split('?')[1]);
+   const field = params.has('verified_at') ? 'verified_at' : 'discovered_at';
+   assert.equal(params.get('agent_id'),'eq.agent-1');
+   const start = params.get(field).replace(/^gte?\./, '');
+   return Response.json(jobs.filter(job => (job[field] ?? (field === 'verified_at' && job.verification_status === 'verified' ? job.discovered_at : '')) > start));
+  }
   if(path.startsWith('job_search_runs?'))return Response.json([{provider_records:187,deduplicated_count:80,unverified_count:27,blocked_count:53,provider_summary:{attemptsByStatus:{provider_error:5,rate_limit:2},searchFunnel:{verifiedActive:19,verificationPending:12}}}]);
   if(path.startsWith('job_saved_jobs?'))return Response.json([]);
-  if(path.startsWith('job_agent_reports?')&&path.includes('select=summary'))return Response.json(reviewJobIds.length?[{summary:{reviewJobIds}}]:[]);
+  if(path.startsWith('job_agent_reports?')&&path.includes('select=summary'))return Response.json([{summary:{reviewJobIds,recommendedJobIds}}]);
   if(path==='job_agent_reports'&&init.method==='POST'){ledger.push(JSON.parse(init.body));return Response.json([{id:'report-1'}]);}
   if(path.startsWith('job_agent_reports?')&&init.method==='PATCH'){ledger.push(JSON.parse(init.body));return Response.json([]);}
   if(path.startsWith('job_agent_reports?'))return Response.json([]);
@@ -80,4 +86,15 @@ test('Verified vacancies with unresolved eligibility appear only in review', asy
   assert.match(run.sent[0].html, /Warehouse Flow Planner/);
   assert.match(run.sent[0].html, /Vacancy verified · Eligibility needs review/);
   assert.doesNotMatch(run.sent[0].html, /Career Transition Opportunities/);
+});
+
+test('A vacancy discovered earlier enters the digest when newly verified, and does not repeat after delivery', async () => {
+ const delayed = {...good, discovered_at:'2026-09-10T10:00:00Z', verified_at:'2026-10-14T11:00:00Z'};
+ const run = await simulate([delayed]);
+ assert.equal(run.ledger[0].summary.found, 0);
+ assert.deepEqual(run.ledger[0].summary.recommendedJobIds, ['job-1']);
+ assert.match(run.sent[0].html, /Junior Automation Specialist/);
+ const repeated = await simulate([delayed], [], ['job-1']);
+ assert.equal(repeated.ledger[0].summary.recommended, 0);
+ assert.doesNotMatch(repeated.sent[0].html, /Junior Automation Specialist/);
 });

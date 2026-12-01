@@ -12,7 +12,7 @@ type DeliveryRow = { id: string; inbox_item_id: string | null };
 type InboxRef = { id: string; job_id: string | null };
 type ReportRow = { id: string; status: string; sent_at?: string | null };
 
-const jobSelect = "id,user_id,fit_score,status,recommendation,eligibility_status,decision_status,company,role,location,country,salary_min,salary_max,salary_currency,job_url,discovered_at,verification_status,eligibility_version,decision_classification,freshness_status,seniority,fit_explanation,strengths,gaps,snoozed_until";
+const jobSelect = "id,user_id,fit_score,status,recommendation,eligibility_status,decision_status,company,role,location,country,salary_min,salary_max,salary_currency,job_url,discovered_at,verified_at,verification_status,eligibility_version,decision_classification,freshness_status,seniority,fit_explanation,strengths,gaps,snoozed_until";
 
 function dbConfig() {
   const url = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -133,13 +133,13 @@ export async function sendDueDailyJobDigests(now = new Date()) {
 
     const previous = await serviceFetch<ReportRow[]>(`job_agent_reports?agent_id=eq.${agent.id}&report_type=eq.daily&delivery_channel=eq.email&status=eq.sent&sent_at=not.is.null&select=id,status,sent_at&order=sent_at.desc&limit=1`);
     const since = previous[0]?.sent_at ?? new Date(now.getTime() - 26 * 60 * 60 * 1000).toISOString();
-    const recent = await serviceFetch<DailyDigestJob[]>(`job_opportunities?user_id=eq.${agent.user_id}&discovered_at=gt.${encodeURIComponent(since)}&discovered_at=lte.${encodeURIComponent(now.toISOString())}&select=${jobSelect}&order=discovered_at.desc&limit=1000`);
+    const recent = await serviceFetch<DailyDigestJob[]>(`job_opportunities?user_id=eq.${agent.user_id}&agent_id=eq.${agent.id}&discovered_at=gt.${encodeURIComponent(since)}&discovered_at=lte.${encodeURIComponent(now.toISOString())}&select=${jobSelect}&order=discovered_at.desc&limit=1000`);
     const latestRuns = await serviceFetch<Array<{
       provider_records: number | null;
       deduplicated_count: number | null;
       unverified_count: number | null;
       blocked_count: number | null;
-      provider_summary: {attemptsByStatus?: Record<string,number>; searchFunnel?: { verifiedActive?: number; verificationPending?: number; queueActive?: boolean; deferredByProcessingLimit?: number }} | null;
+      provider_summary: {attemptsByStatus?: Record<string,number>; searchFunnel?: { verifiedActive?: number; verificationPending?: number; verifiedEligibilityCounts?: { blocked: number; eligible: number; unverified: number }; eligibleBelowThreshold?: number; queueActive?: boolean; deferredByProcessingLimit?: number }} | null;
     }>>(`job_search_runs?agent_id=eq.${agent.id}&started_at=gt.${encodeURIComponent(since)}&started_at=lte.${encodeURIComponent(now.toISOString())}&status=in.(completed,partial)&select=provider_records,deduplicated_count,unverified_count,blocked_count,provider_summary&order=started_at.desc&limit=1`);
     const latestRun = latestRuns[0] ?? null;
     const searchStats = latestRun ? {
@@ -151,22 +151,24 @@ export async function sendDueDailyJobDigests(now = new Date()) {
       deferred: latestRun.provider_summary?.searchFunnel?.queueActive ? latestRun.provider_summary.searchFunnel.deferredByProcessingLimit : undefined,
       verifiedActive: latestRun.provider_summary?.searchFunnel?.verifiedActive,
       verificationPending: latestRun.provider_summary?.searchFunnel?.verificationPending,
+      verifiedEligibility: latestRun.provider_summary?.searchFunnel?.verifiedEligibilityCounts,
+      eligibleBelowThreshold: latestRun.provider_summary?.searchFunnel?.eligibleBelowThreshold,
     } : null;
-    const jobs = recent
-      .filter((job) => recommendationEligible(job, agent, now))
-      .sort((a, b) => (b.fit_score ?? -1) - (a.fit_score ?? -1) || Date.parse(b.discovered_at) - Date.parse(a.discovered_at));
-
-    // A newly verified opportunity may retain its original discovered_at date.
-    // Review a bounded 7-day window, excluding IDs already sent in review digests.
     const reviewWindowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const [reviewPool, reviewHistory] = await Promise.all([
-      serviceFetch<DailyDigestJob[]>(`job_opportunities?user_id=eq.${agent.user_id}&agent_id=eq.${agent.id}&discovered_at=gte.${encodeURIComponent(reviewWindowStart)}&discovered_at=lte.${encodeURIComponent(now.toISOString())}&select=${jobSelect}&order=discovered_at.desc&limit=300`),
-      serviceFetch<Array<{ summary: { reviewJobIds?: string[]; pendingJobIds?: string[] } | null }>>(`job_agent_reports?agent_id=eq.${agent.id}&report_type=eq.daily&delivery_channel=eq.email&status=eq.sent&sent_at=gte.${encodeURIComponent(reviewWindowStart)}&select=summary&order=sent_at.desc&limit=10`),
+      serviceFetch<DailyDigestJob[]>(`job_opportunities?user_id=eq.${agent.user_id}&agent_id=eq.${agent.id}&verification_status=eq.verified&verified_at=gte.${encodeURIComponent(reviewWindowStart)}&verified_at=lte.${encodeURIComponent(now.toISOString())}&eligibility_status=in.(eligible,unverified)&fit_score=gte.45&select=${jobSelect}&order=verified_at.desc,id.asc&limit=1000`),
+      serviceFetch<Array<{ summary: { recommendedJobIds?: string[]; reviewJobIds?: string[]; pendingJobIds?: string[] } | null }>>(`job_agent_reports?agent_id=eq.${agent.id}&report_type=eq.daily&delivery_channel=eq.email&status=eq.sent&sent_at=gte.${encodeURIComponent(reviewWindowStart)}&select=summary&order=sent_at.desc&limit=10`),
     ]);
+    const previouslyRecommendedIds = new Set(reviewHistory.flatMap((report) => report.summary?.recommendedJobIds ?? []));
+    const jobs = [...new Map([...recent, ...reviewPool].map((job) => [job.id, job])).values()]
+      .filter((job) => (job.verified_at ?? job.discovered_at) > since)
+      .filter((job) => !previouslyRecommendedIds.has(job.id) && recommendationEligible(job, agent, now))
+      .sort((a, b) => (b.fit_score ?? -1) - (a.fit_score ?? -1) || Date.parse(b.verified_at ?? b.discovered_at) - Date.parse(a.verified_at ?? a.discovered_at));
+    const recommendedIds = new Set(jobs.map((job) => job.id));
     const previouslyReviewedIds = new Set(reviewHistory.flatMap((report) => report.summary?.reviewJobIds ?? []));
     const reviewJobs = reviewPool
       .filter((job) => verifiedReviewCandidate(job, agent, now))
-      .filter((job) => !previouslyReviewedIds.has(job.id))
+      .filter((job) => !previouslyReviewedIds.has(job.id) && !previouslyRecommendedIds.has(job.id) && !recommendedIds.has(job.id))
       .sort((a, b) => (b.fit_score ?? -1) - (a.fit_score ?? -1) || Date.parse(b.discovered_at) - Date.parse(a.discovered_at))
       .filter((job, index, rows) => rows.findIndex((other) =>
         other.company.trim().toLowerCase() === job.company.trim().toLowerCase() &&
@@ -189,6 +191,7 @@ export async function sendDueDailyJobDigests(now = new Date()) {
     const summary = {
       found: recent.length,
       recommended: jobs.length,
+      recommendedJobIds: [...recommendedIds],
       verified: searchStats?.verifiedActive ?? null,
       verifiedInDigest: jobs.length + reviewJobs.length,
       verifiedForReview: reviewJobs.length,
