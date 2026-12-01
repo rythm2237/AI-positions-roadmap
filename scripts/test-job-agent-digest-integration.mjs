@@ -7,18 +7,21 @@ const {sendDueDailyJobDigests,verifyJobEmailActionToken}=await import(`data:text
 process.env.SUPABASE_URL='https://database.test';process.env.SUPABASE_SECRET_KEY='test-not-a-real-key';process.env.RESEND_API_KEY='test-not-a-real-key';process.env.JOB_ACTION_SECRET='synthetic-key-only-for-tests';
 const good={id:'job-1',user_id:'user-1',role:'Junior Automation Specialist',company:'Example',location:'Berlin',country:'Germany',fit_score:84,status:'recommended',recommendation:'prepare',eligibility_status:'eligible',verification_status:'verified',eligibility_version:'career-gate-v1',decision_classification:'good_match',decision_status:'pending',job_url:'https://employer.test/jobs/1',discovered_at:'2026-10-14T10:00:00Z',fit_explanation:{career:{track:'AI automation',seniority:'junior',requiredYears:0,transition:true}},strengths:['Power Platform project evidence'],gaps:[]};
 const agent={id:'agent-1',user_id:'user-1',status:'active',report_frequency:'daily',notification_channels:['email'],timezone:'Europe/Budapest',strong_match_threshold:95,minimum_match_score:68,include_stretch:false};
-async function simulate(jobs, reviewJobIds=[], recommendedJobIds=[]) {
+async function simulate(jobs, reviewJobIds=[], recommendedJobIds=[], mode) {
  const sent=[],ledger=[];const realFetch=globalThis.fetch;
  globalThis.fetch=async (url,init={})=>{
   url=String(url);
   if(url==='https://api.resend.com/emails'){sent.push(JSON.parse(init.body));return Response.json({id:'test-delivery'});}
   if(!url.startsWith('https://database.test/rest/v1/')) throw new Error(`Unexpected network: ${url}`);
   const path=url.split('/rest/v1/')[1];
-  if(path.startsWith('job_agents?'))return Response.json([agent]);
+  if(path.startsWith('job_agents?')){
+   if (mode) assert.match(path, /&user_id=eq.user-1$/);
+   return Response.json([agent]);
+  }
   if(path.startsWith('profiles?'))return Response.json([{id:'user-1',email:'synthetic@example.test',name:'Test'}]);
   if(path.startsWith('job_opportunities?')){
    const params = new URLSearchParams(path.split('?')[1]);
-   const field = params.has('verified_at') ? 'verified_at' : 'discovered_at';
+   const field = params.has('verified_at') ? 'verified_at' : params.has('updated_at') ? 'updated_at' : 'discovered_at';
    assert.equal(params.get('agent_id'),'eq.agent-1');
    const start = params.get(field).replace(/^gte?\./, '');
    return Response.json(jobs.filter(job => (job[field] ?? (field === 'verified_at' && job.verification_status === 'verified' ? job.discovered_at : '')) > start));
@@ -31,7 +34,7 @@ async function simulate(jobs, reviewJobIds=[], recommendedJobIds=[]) {
   if(path.startsWith('job_agent_reports?'))return Response.json([]);
   throw new Error(`Unexpected path ${path}`);
  };
- try {const outcome=await sendDueDailyJobDigests(new Date('2026-10-14T15:00:00Z'));return {outcome,sent,ledger};}finally{globalThis.fetch=realFetch;}
+ try {const outcome=await sendDueDailyJobDigests(new Date('2026-10-14T15:00:00Z'), mode);return {outcome,sent,ledger};}finally{globalThis.fetch=realFetch;}
 }
 test('Daily orchestration excludes senior, pending and legacy jobs, preserves signed actions and groups transition roles',async()=>{
  const run=await simulate([good,{...good,id:'job-2',role:'Senior AI Architect',eligibility_status:'blocked'}, {...good,id:'job-3',role:'Pending AI vacancy',verification_status:'unverified'}, {...good,id:'job-4',role:'Legacy scoring vacancy',eligibility_version:'hard-gate-v4'}]);
@@ -119,4 +122,26 @@ test('Public feed role matching ignores incidental description words and prefers
  } finally {
   globalThis.fetch = original;
  }
+});
+
+test('Test digest goes only to the authenticated address with direct links and a separate delivery record', async () => {
+ const verified = {...good, job_url:'https://remote.test/jobs', source_url:'https://employer.test/jobs/official-123'};
+ const pending = {...good, id:'pending-1', role:'Supply Planner', source:'Direct:Example',
+   source_url:'https://employer.test/jobs/pending-123', verification_status:'partially_verified',
+   eligibility_status:'unverified', fit_score:51, updated_at:'2026-10-14T10:00:00Z'};
+ const run = await simulate([verified,pending], [], [], {userId:'user-1', email:'confirmed@example.test'});
+ assert.equal(run.outcome.sent,1);
+ assert.deepEqual(run.sent[0].to,['confirmed@example.test']);
+ assert.match(run.sent[0].subject,/^\[TEST\]/);
+ assert.match(run.sent[0].html,/href="https:\/\/employer.test\/jobs\/official-123"/);
+ assert.match(run.sent[0].html,/href="https:\/\/employer.test\/jobs\/pending-123"/);
+ assert.match(run.sent[0].text,/Open listing: https:\/\/employer.test\/jobs\/official-123/);
+ assert.doesNotMatch(run.sent[0].html,/https:\/\/remote.test\/jobs/);
+ assert.equal(run.ledger[0].delivery_channel,'email_test');
+});
+
+test('Generic and unsafe listing URLs fall back to the authenticated job details', async () => {
+ const run = await simulate([{...good,source_url:'https://employer.test/job/searchresults?q=AI',application_url:'javascript:alert(1)',job_url:'https://employer.test/jobs'}]);
+ assert.match(run.sent[0].html,/href="https:\/\/www.airolepath.com\/job-agent\/jobs\/job-1"/);
+ assert.doesNotMatch(run.sent[0].html,/searchresults|javascript:|Open job listing/);
 });
