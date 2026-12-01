@@ -3,6 +3,7 @@ import { EuropeanSupplyChainProvider } from "./europeanSupplyChain";
 import { IkeaProvider } from "./ikea";
 import { SmartRecruitersProvider, smartRecruitersEmployers } from "./smartRecruiters";
 
+import { employerTitleRelevance } from "../searchStrategy";
 import { canonicalJobKey, normalizeJobText, safeExternalUrl } from "../normalization";
 import type { CanonicalJobCandidate, JobProvider, ProviderSearchInput, ProviderSearchOutcome } from "../contracts";
 import { RemotiveProvider } from "./remotive";
@@ -12,7 +13,6 @@ import { directCompanyExpansionProviders } from "./directCompanyExpansion";
 
 const timeoutMs = 12_000;
 const stripHtml = (value: string) => value.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
-const tokens = (value: string) => normalizeJobText(value).split(" ").filter((token) => token.length > 2);
 
 const canonicalCountry = (value: string | null | undefined) => {
   const normalized = normalizeJobText(value ?? "");
@@ -62,15 +62,13 @@ const inferredArbeitnowCountry = (job: ArbeitnowJob, input: ProviderSearchInput)
   return null;
 };
 
-const relevant = (job: ArbeitnowJob, input: ProviderSearchInput) => {
-  const haystack = new Set(tokens(`${job.title ?? ""} ${job.tags?.join(" ") ?? ""} ${job.description ?? ""}`));
-  const queryTokens = tokens(input.query);
-  if (!queryTokens.length) return false;
-  const roleMatch = queryTokens.some((token) => haystack.has(token));
+const relevance = (job: ArbeitnowJob, input: ProviderSearchInput) => {
   const requested = canonicalCountry(input.country);
   const inferred = inferredArbeitnowCountry(job, input);
-  const countryMatch = !requested || !inferred || requested === inferred;
-  return roleMatch && countryMatch;
+  if (requested && inferred && requested !== inferred) return 0;
+  // Incidental words in a job description are not evidence of its role.
+  const titleScore = employerTitleRelevance(job.title ?? "", input.query);
+  return titleScore > 0 ? titleScore * 2 + employerTitleRelevance(job.tags?.join(" ") ?? "", input.query) : 0;
 };
 
 const normalizeEmploymentTypes = (values: string[] | undefined) => [...new Set((values ?? []).flatMap((value) => {
@@ -126,7 +124,9 @@ class ArbeitnowProvider implements JobProvider {
       });
       if (!response.ok) return { provider: this.name, status: response.status === 429 ? "rate_limit" : "provider_error", jobs: [], latencyMs: Date.now() - started, requestCount: 1, rateLimitState: {}, errorCode: `ARBEITNOW_HTTP_${response.status}` };
       const payload = await response.json() as ArbeitnowResponse;
-      const jobs = (payload.data ?? []).filter((job) => relevant(job, input)).slice(0, input.limit).flatMap((job) => {
+      const ranked = (payload.data ?? []).map(job => ({ job, score: relevance(job, input) }))
+        .filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
+      const jobs = ranked.flatMap(({ job }) => {
         const url = safeExternalUrl(job.url ?? "");
         if (!job.slug || !job.title || !job.company_name || !url) return [];
         const row: CanonicalJobCandidate = {
@@ -162,7 +162,7 @@ class ArbeitnowProvider implements JobProvider {
         };
         row.canonicalKey = canonicalJobKey(row);
         return [row];
-      });
+      }).slice(0, input.limit);
       return { provider: this.name, status: jobs.length ? "success" : "no_results", jobs, latencyMs: Date.now() - started, requestCount: 1, rateLimitState: { keyRequired: false, source: "public-api" } };
     } catch (error) {
       return { provider: this.name, status: "provider_error", jobs: [], latencyMs: Date.now() - started, requestCount: 1, rateLimitState: {}, errorCode: error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError") ? "PROVIDER_TIMEOUT" : "ARBEITNOW_ERROR", errorMessage: error instanceof Error ? error.message.slice(0, 200) : "Unknown error" };

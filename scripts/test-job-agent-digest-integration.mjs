@@ -98,3 +98,25 @@ test('A vacancy discovered earlier enters the digest when newly verified, and do
  assert.equal(repeated.ledger[0].summary.recommended, 0);
  assert.doesNotMatch(repeated.sent[0].html, /Junior Automation Specialist/);
 });
+
+test('Public feed role matching ignores incidental description words and prefers specialist titles', async () => {
+ const compiled = await build({stdin:{contents:'export { publicFeedProviders } from "./src/lib/job-agent/providers/publicFeeds";',resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'server-only-test',setup(b){b.onResolve({filter:/^server-only$/},()=>({path:'empty',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},()=>({contents:'',loader:'js'}));}}]});
+ const {publicFeedProviders} = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
+ const fields = {company_name:'Example',location:'Berlin',description:'Use analytics, AI automation and business solutions as needed.'};
+ const fixtures = [
+  {...fields,slug:'sales',title:'Enterprise Account Executive',url:'https://example.test/jobs/sales'},
+  {...fields,slug:'finance',title:'Junior Finance Manager',url:'https://example.test/jobs/finance'},
+  {...fields,slug:'automation',title:'Junior AI Automation Specialist',url:'https://example.test/jobs/automation'},
+  {...fields,slug:'inventory',title:'Inventory Specialist',url:'https://example.test/jobs/inventory'},
+ ];
+ const original = globalThis.fetch;
+ globalThis.fetch = async () => Response.json({data:fixtures});
+ try {
+  const provider = publicFeedProviders().find(source=>source.name==='Arbeitnow');
+  const input = {country:'Germany',query:'Junior AI Automation Specialist',limit:10,correlationId:'test'};
+  assert.deepEqual((await provider.search(input)).jobs.map(job=>job.externalId), ['automation']);
+  assert.deepEqual((await provider.search({...input,query:'Supply Chain Planner'})).jobs.map(job=>job.externalId), ['inventory']);
+ } finally {
+  globalThis.fetch = original;
+ }
+});

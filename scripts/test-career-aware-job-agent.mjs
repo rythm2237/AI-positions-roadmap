@@ -170,3 +170,15 @@ test('The same operational titles guide discovery, queue ranking and fit assessm
   assert.ok(prioritizeJobCandidate({ ...vacancy, source: 'Direct:Example' }, scope)
     > prioritizeJobCandidate(job('People Operations Manager', '', { source: 'Direct:Example' }), scope));
 });
+
+test('Inventory Specialist with stock and ERP responsibilities routes to operations and earns target-role credit', () => {
+  const plannerIntent = {
+    ...scoringIntent,
+    careerTracks: scoringIntent.careerTracks.map(track => track.domain === 'operations' ? {...track,targetTitles:['Flow Planner']} : track),
+  };
+  const vacancy = job('Inventory Specialist', 'Manage inventory records and master data in ERP, coordinate warehouse stock movements and inventory control.');
+  const fit = calculateEvidenceGroundedFit(vacancy, plannerIntent, []);
+  assert.equal(fit.explanation.career.track, 'operations');
+  assert.equal(fit.explanation.dimensions.roleRelevance, 25);
+  assert.equal(calculateEvidenceGroundedFit(job('Inventory Specialist', 'Manage the catalog of online advertising placements.'), plannerIntent, []).explanation.career.track, null);
+});
