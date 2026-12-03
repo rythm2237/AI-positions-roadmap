@@ -26,7 +26,7 @@ async function simulate(jobs, reviewJobIds=[], recommendedJobIds=[], mode, addit
    const start = params.get(field).replace(/^gte?\./, '');
    return Response.json(jobs.filter(job => (job[field] ?? (field === 'verified_at' && job.verification_status === 'verified' ? job.discovered_at : '')) > start));
   }
-  if(path.startsWith('job_search_runs?'))return Response.json([{provider_records:187,deduplicated_count:80,unverified_count:27,blocked_count:53,provider_summary:{attemptsByStatus:{provider_error:5,rate_limit:2},searchFunnel:{verifiedActive:19,verificationPending:12}}}, ...additionalRuns]);
+  if(path.startsWith('job_search_runs?'))return Response.json([{provider_records:187,deduplicated_count:80,unverified_count:27,blocked_count:53,provider_summary:{attemptsByStatus:{provider_error:5,rate_limit:2},searchFunnel:{verifiedActive:19,verificationPending:12,verificationErrorCounts:{HTTP_429:1,SOURCE_ACCESS_BLOCKED:10},genericListingsExcluded:2}}}, ...additionalRuns]);
   if(path.startsWith('job_saved_jobs?'))return Response.json([]);
   if(path.startsWith('job_agent_reports?')&&path.includes('select=summary'))return Response.json([{summary:{reviewJobIds,recommendedJobIds}}]);
   if(path==='job_agent_reports'&&init.method==='POST'){ledger.push(JSON.parse(init.body));return Response.json([{id:'report-1'}]);}
@@ -70,6 +70,8 @@ test('Verified eligible lower-score roles appear only in separately labelled rev
  assert.equal(run.ledger[0].summary.verifiedInDigest,2);
  assert.match(run.sent[0].html,/>2<\/strong><span[^>]*>Verified in digest<\/span>/);
  assert.match(run.sent[0].html,/19 verified active · 12 awaiting verification/);
+ assert.match(run.sent[0].html,/11 verification errors/);
+ assert.match(run.sent[0].text,/Excluded 2 search\/listing pages/);
 });
 
 test('Recently verified low-fit vacancy is only delivered once across daily digests',async()=>{

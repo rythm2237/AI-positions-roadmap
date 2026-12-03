@@ -71,7 +71,8 @@ export function classifyJob(job: Pick<CanonicalJobCandidate,'title'|'description
     ? 'unknown' : careerDomain(t);
   const planningTitle = /\b(?:(?:forecast|demand|inventory|capacity|materials?|supply|transport network)\s+(?:analyst|planning|planner)|(?:inventory|stock|replenishment|materials?)\s+(?:specialist|controller|coordinator)|materialdisponent|bestandsplaner)\b/i.test(t);
   const supplyChainContext = /\b(?:supply chain|replenishment|inventory (?:planning|control|management)|warehouse|logistics|transport network|materialfluss|lagerlogistik|bestandsmanagement)\b/i.test(job.description);
-  const domain = (titleDomain === 'unknown' || titleDomain === 'data') && planningTitle && supplyChainContext ? 'operations' : titleDomain;
+  const flowTitle = /\b(?:international|material|stock|goods|supply|inventory) flow\b/i.test(t);
+  const domain = (titleDomain === 'unknown' || titleDomain === 'data') && (planningTitle || flowTitle) && supplyChainContext ? 'operations' : titleDomain;
   return {seniority,domain,years,mandatoryYears,peopleManagement,architectureOwnership,
     confidence: seniority!=='unknown' && job.descriptionComplete ? 'high' : 'low',evidence};
 }
