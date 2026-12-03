@@ -143,7 +143,7 @@ export async function sendDueDailyJobDigests(now = new Date(), test?: { userId: 
       deduplicated_count: number | null;
       unverified_count: number | null;
       blocked_count: number | null;
-      provider_summary: {attemptsByStatus?: Record<string,number>; searchFunnel?: { verifiedActive?: number; verificationPending?: number; verifiedEligibilityCounts?: { blocked: number; eligible: number; unverified: number }; eligibleBelowThreshold?: number; queueActive?: boolean; deferredByProcessingLimit?: number }} | null;
+      provider_summary: {attemptsByStatus?: Record<string,number>; searchFunnel?: { verifiedActive?: number; verificationPending?: number; verificationErrorCounts?: Record<string,number>; genericListingsExcluded?: number; verifiedEligibilityCounts?: { blocked: number; eligible: number; unverified: number }; eligibleBelowThreshold?: number; queueActive?: boolean; deferredByProcessingLimit?: number }} | null;
     }>>(`job_search_runs?agent_id=eq.${agent.id}&completed_at=gt.${encodeURIComponent(since)}&completed_at=lte.${encodeURIComponent(now.toISOString())}&status=in.(completed,partial)&select=provider_records,deduplicated_count,unverified_count,blocked_count,provider_summary&order=completed_at.desc,id.asc&limit=1000`);
     const latestRun = runs[0];
     const funnel = latestRun?.provider_summary?.searchFunnel;
@@ -158,6 +158,8 @@ export async function sendDueDailyJobDigests(now = new Date(), test?: { userId: 
       deferred: funnel?.queueActive ? funnel.deferredByProcessingLimit : undefined,
       verifiedActive: funnel?.verifiedActive,
       verificationPending: funnel?.verificationPending,
+      verificationErrors: funnel?.verificationErrorCounts == null ? undefined : Object.values(funnel.verificationErrorCounts).reduce((total, count) => total + count, 0),
+      genericListingsExcluded: funnel?.genericListingsExcluded,
       verifiedEligibility: funnel?.verifiedEligibilityCounts,
       eligibleBelowThreshold: funnel?.eligibleBelowThreshold,
     } : null;

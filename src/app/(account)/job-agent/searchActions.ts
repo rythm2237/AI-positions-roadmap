@@ -16,6 +16,7 @@ import { configuredJobProviders, runProviderGateway } from "@/lib/job-agent/prov
 import { createJobSearchIntent, validateJobSearchIntent } from "@/lib/job-agent/intent";
 import { planSearchQueries } from "@/lib/job-agent/searchStrategy";
 import { loadUnifiedEvidence } from "@/lib/job-agent/unifiedEvidence";
+import { isGenericVacancyPage } from "@/lib/job-agent/vacancyIdentity";
 import { verifyVacancy } from "@/lib/job-agent/vacancyVerification";
 import { enrichRequirements } from "@/lib/job-agent/requirements";
 import { evaluateHardEligibility } from "@/lib/job-agent/hardEligibility";
@@ -208,6 +209,7 @@ async function executeJobSearch(
   });
   const gatewayInput = { providers, queries: queries.map((query) => query.query), countries, location: intent.hard.citiesRegions[0], correlationId, limitPerRequest: 10, maxRequests: 36, continuityJobs };
   const gateway = await runProviderGateway(gatewayInput);
+  const vacancyCandidates = gateway.jobs.filter(job => !isGenericVacancyPage(job.sourceUrl || job.applicationUrl, job.title));
   const providerFailures = gateway.attempts.filter((attempt) => ["provider_error", "rate_limit", "auth_failure", "invalid_query"].includes(attempt.status));
   const allFailed = gateway.attempts.length > 0 && gateway.attempts.every((attempt) => ["provider_error", "rate_limit", "auth_failure", "invalid_query"].includes(attempt.status));
 
@@ -227,13 +229,13 @@ async function executeJobSearch(
   const queueScope = { p_agent_id: agent.id, p_run_id: searchRun.data.id, p_intent_version: intentRecord.version };
   const claim = queue ? await queue.rpc("claim_job_candidates", {
     ...queueScope,
-    p_candidates: gateway.jobs.filter((job) => !["expired", "stale"].includes(assessFreshness(job).status))
+    p_candidates: vacancyCandidates.filter((job) => !["expired", "stale"].includes(assessFreshness(job).status))
       .map((candidate) => ({ candidate, priority: prioritizeJobCandidate(candidate, intent) })),
     p_limit: processingLimit,
   }) : null;
   const claimed = claim?.data as { jobs: CanonicalJobCandidate[]; remaining: number; resumed?: number } | null | undefined;
-  const candidates = claimed?.jobs ?? selectCandidatesForVerification(gateway.jobs, processingLimit);
-  const candidatesDeferredByLimit = claimed?.remaining ?? Math.max(0, gateway.jobs.length - processingLimit);
+  const candidates = claimed?.jobs ?? selectCandidatesForVerification(vacancyCandidates, processingLimit);
+  const candidatesDeferredByLimit = claimed?.remaining ?? Math.max(0, vacancyCandidates.length - processingLimit);
   const evaluateCandidate = async (candidate: CanonicalJobCandidate) => {
     const verification = assessFreshness(candidate).status === "expired"
       ? { status: "unverified" as const, job: candidate, provenance: { method: "queue_expired" }, errorCode: null }
@@ -382,6 +384,7 @@ async function executeJobSearch(
   }
   const searchFunnel = {
     rawCandidates: gateway.jobs.length,
+    genericListingsExcluded: gateway.jobs.length - vacancyCandidates.length,
     processingLimit,
     queueActive: Boolean(claimed),
     resumedCandidates: claimed?.resumed,

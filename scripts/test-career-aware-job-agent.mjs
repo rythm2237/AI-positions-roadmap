@@ -182,3 +182,17 @@ test('Inventory Specialist with stock and ERP responsibilities routes to operati
   assert.equal(fit.explanation.dimensions.roleRelevance, 25);
   assert.equal(calculateEvidenceGroundedFit(job('Inventory Specialist', 'Manage the catalog of online advertising placements.'), plannerIntent, []).explanation.career.track, null);
 });
+
+test('International flow requires supply-chain responsibilities for operations routing', () => {
+  const match = job('Expert International Flow (all genders)', 'Support supply chain operations, transport benchmarks and route-to-market feasibility. Requires 4+ years of work experience.');
+  const result = evaluateCareerEligibility(match, intent, []);
+  assert.equal(result.analysis.domain, 'operations');
+  assert.equal(result.analysis.mandatoryYears, 4);
+  assert.notEqual(result.status, 'eligible');
+  assert.equal(evaluateCareerEligibility(job('Expert International Flow', 'Build a payment platform.'), intent, []).analysis.domain, 'unknown');
+});
+
+test('Discovery snippets for localized result pages are not vacancies', () => {
+  assert.equal(isGenericVacancyPage('https://de.trabajo.org/stellenangebote-junior-ai', 'junior ai automation developer in Berlin - Stellenangebote'), true);
+  assert.equal(isGenericVacancyPage('https://example.test/jobs/123456', 'Supply Chain Planner'), false);
+});
